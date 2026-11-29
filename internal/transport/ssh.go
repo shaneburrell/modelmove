@@ -17,6 +17,19 @@ import (
 	"github.com/shaneburrell/modelmove/internal/receiver"
 )
 
+func validateSSHIdent(s, kind string) error {
+	if s == "" {
+		return nil
+	}
+	if strings.HasPrefix(s, "-") {
+		return fmt.Errorf("transport: %s %q looks like an ssh option", kind, s)
+	}
+	if strings.ContainsAny(s, " \t\n\r") {
+		return fmt.Errorf("transport: %s %q contains whitespace", kind, s)
+	}
+	return nil
+}
+
 // DefaultSSHCommand is the ssh client used when none is configured.
 const DefaultSSHCommand = "ssh"
 
@@ -49,6 +62,12 @@ func newSSHSession(ctx context.Context, e Endpoint, cfg Config) (Session, error)
 		return nil, errors.New("transport: empty ssh command")
 	}
 	prog, args := args[0], args[1:]
+	if err := validateSSHIdent(e.Host, "host"); err != nil {
+		return nil, err
+	}
+	if err := validateSSHIdent(e.User, "user"); err != nil {
+		return nil, err
+	}
 	if e.Port != 0 {
 		args = append(args, "-p", strconv.Itoa(e.Port))
 	}
@@ -57,7 +76,7 @@ func newSSHSession(ctx context.Context, e Endpoint, cfg Config) (Session, error)
 	if e.User != "" {
 		target = e.User + "@" + e.Host
 	}
-	args = append(args, target, remoteHelperCommand(remoteBin, e.Path, cfg))
+	args = append(args, "--", target, remoteHelperCommand(remoteBin, e.Path, cfg))
 
 	cmd := exec.CommandContext(ctx, prog, args...)
 	stdin, err := cmd.StdinPipe()

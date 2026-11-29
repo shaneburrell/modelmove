@@ -2,10 +2,12 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/shaneburrell/modelmove/internal/chunk"
@@ -116,6 +118,35 @@ func TestWalkExcludes(t *testing.T) {
 	}
 	if len(entries) != 2 {
 		t.Errorf("got %d entries, want the 2 safetensors files", len(entries))
+	}
+}
+
+func TestWalkRejectsSymlinkOutsideRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need elevation on Windows")
+	}
+	dir := t.TempDir()
+	outside := t.TempDir()
+	secret := write(t, outside, "secret.safetensors", randomBytes(128, 9))
+	if err := os.Symlink(secret, filepath.Join(dir, "escape.safetensors")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "in-root.safetensors", randomBytes(128, 10))
+
+	var warned string
+	entries, err := Walk(Options{
+		Root:           dir,
+		FollowSymlinks: true,
+		Warn:           func(format string, args ...any) { warned = fmt.Sprintf(format, args...) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Path != "in-root.safetensors" {
+		t.Fatalf("entries = %+v, want only in-root.safetensors", entries)
+	}
+	if !strings.Contains(warned, "outside root") {
+		t.Fatalf("warn = %q, want outside root", warned)
 	}
 }
 

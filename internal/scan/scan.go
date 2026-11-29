@@ -64,6 +64,15 @@ func (o Options) warn(format string, args ...any) {
 	}
 }
 
+// underRoot reports whether dir is root or a path strictly inside it.
+func underRoot(dir, root string) bool {
+	if dir == root {
+		return true
+	}
+	sep := string(os.PathSeparator)
+	return strings.HasPrefix(dir, root+sep)
+}
+
 // Entry is one file discovered by Walk.
 type Entry struct {
 	Path string // slash-separated, relative to root
@@ -129,7 +138,16 @@ func Walk(opt Options) ([]Entry, error) {
 				opt.warn("skipping symlink %s", rel)
 				return nil
 			}
-			target, err := os.Stat(p)
+			resolved, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				opt.warn("skipping unresolvable symlink %s: %v", rel, err)
+				return nil
+			}
+			if !underRoot(resolved, root) {
+				opt.warn("skipping symlink %s: target outside root", rel)
+				return nil
+			}
+			target, err := os.Stat(resolved)
 			if err != nil {
 				opt.warn("skipping unresolvable symlink %s: %v", rel, err)
 				return nil

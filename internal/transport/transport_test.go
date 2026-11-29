@@ -257,7 +257,7 @@ func fakeSSH(t *testing.T) string {
 		t.Skip("the fake ssh shim is a POSIX shell script")
 	}
 	path := filepath.Join(t.TempDir(), "fakessh")
-	script := "#!/bin/sh\nshift\nexec /bin/sh -c \"$*\"\n"
+	script := "#!/bin/sh\nwhile [ \"$1\" != \"\" ] && [ \"$1\" != \"--\" ]; do shift; done\n[ \"$1\" = \"--\" ] && shift\nshift\nexec /bin/sh -c \"$*\"\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +348,71 @@ func TestSSHMissingRemoteBinary(t *testing.T) {
 	// The error has to say something more useful than "unexpected EOF".
 	if !strings.Contains(err.Error(), "remote") {
 		t.Errorf("error = %v, want it to mention the remote", err)
+	}
+}
+
+func TestSSHRejectsOptionLikeHost(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.SSHCommand = fakeSSH(t)
+	ctx := context.Background()
+	bad := []Endpoint{
+		{Scheme: SchemeSSH, Host: "-oProxyCommand=id", Path: "/tmp/x"},
+		{Scheme: SchemeSSH, Host: "gpu box", Path: "/tmp/x"},
+		{Scheme: SchemeSSH, User: "-oFake", Host: "h", Path: "/tmp/x"},
+	}
+	for _, e := range bad {
+		if _, err := Dial(ctx, e, cfg); err == nil {
+			t.Fatalf("Dial(%+v) succeeded", e)
+		}
+	}
+}
+
+func TestSSHInsertsEndOfOptionsMarker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script")
+	}
+	argsFile := filepath.Join(t.TempDir(), "ssh-args.txt")
+	path := filepath.Join(t.TempDir(), "recordssh")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >" + argsFile + "\nexec true\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := defaultConfig()
+	cfg.SSHCommand = path
+	e, err := Parse("host.example:/srv/m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := Dial(context.Background(), e, cfg)
+	if err != nil {
+		// helper may not start; we only need args written before remote failure
+	}
+	if sess != nil {
+		_ = sess.Close()
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "--") {
+		t.Fatalf("ssh argv %q missing --", raw)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var sawMarker bool
+	for i, line := range lines {
+		if line == "--" {
+			sawMarker = true
+			if i == len(lines)-1 {
+				t.Fatalf("nothing after -- in %q", raw)
+			}
+			if strings.HasPrefix(lines[i+1], "-") {
+				t.Fatalf("destination after -- looks like an option: %q", lines[i+1])
+			}
+			break
+		}
+	}
+	if !sawMarker {
+		t.Fatalf("ssh argv %q missing -- marker", raw)
 	}
 }
 

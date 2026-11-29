@@ -133,6 +133,7 @@ func (s Summary) Savings() float64 {
 type Receiver struct {
 	opt  Options
 	root string
+	rfs  *rootFS
 	bar  *progress.Bar
 
 	manifest   *manifest.Manifest
@@ -171,9 +172,17 @@ func New(opt Options) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, fmt.Errorf("receiver: create destination: %w", err)
+	}
+	rfs, err := openRootFS(root)
+	if err != nil {
+		return nil, err
+	}
 	return &Receiver{
 		opt:      opt,
 		root:     root,
+		rfs:      rfs,
 		bar:      opt.Bar,
 		global:   newIndex(),
 		staged:   newIndex(),
@@ -229,14 +238,15 @@ func (r *Receiver) BeginFile(rel string) error {
 		return fmt.Errorf("receiver: %s was planned as a skip", rel)
 	}
 
-	stage := r.stagePath(rel)
-	if err := os.MkdirAll(filepath.Dir(stage), 0o755); err != nil {
+	stage := stageRelPath(rel)
+	stageDir, _ := splitParent(stage)
+	if err := r.rfs.mkdirAll(stageDir, 0o755); err != nil {
 		return err
 	}
 
 	reuse := false
 	if r.opt.Resume {
-		if fi, err := os.Stat(stage); err == nil && fi.Size() == f.Size {
+		if fi, err := r.rfs.stat(stage); err == nil && fi.Size() == f.Size {
 			reuse = true
 		}
 	}
@@ -244,7 +254,7 @@ func (r *Receiver) BeginFile(rel string) error {
 	if !reuse {
 		flags |= os.O_TRUNC
 	}
-	sf, err := os.OpenFile(stage, flags, 0o644)
+	sf, err := r.rfs.openFile(stage, flags, 0o644)
 	if err != nil {
 		return err
 	}
@@ -260,7 +270,7 @@ func (r *Receiver) BeginFile(rel string) error {
 	r.active = &activeFile{
 		plan:     fp,
 		file:     f,
-		stage:    stage,
+		stage:    r.stagePath(rel),
 		f:        sf,
 		covered:  make([]bool, len(f.Chunks)),
 		byDigest: byDigest,
@@ -352,7 +362,7 @@ func (r *Receiver) EndFile() (*FileResult, error) {
 	if mode == 0 {
 		mode = 0o644
 	}
-	if err := os.Chmod(a.stage, mode); err != nil {
+	if err := r.rfs.chmod(stageRelPath(a.plan.Path), mode); err != nil {
 		r.opt.warnf("cannot set mode on %s: %v", a.plan.Path, err)
 	}
 
@@ -443,21 +453,23 @@ func verifyStage(a *activeFile) error {
 
 // commit moves a verified staging file over its destination.
 func (r *Receiver) commit(sf stagedFile) error {
-	if err := os.MkdirAll(filepath.Dir(sf.final), 0o755); err != nil {
+	finalRel := filepath.ToSlash(sf.rel)
+	finalDir, _ := splitParent(finalRel)
+	if err := r.rfs.mkdirAll(finalDir, 0o755); err != nil {
 		return err
 	}
 	// The old file may still be open as a chunk source; close it first so the
 	// rename does not leave a stale handle behind.
 	r.readers.forget(sf.final)
-	if err := os.Rename(sf.stage, sf.final); err != nil {
+	if err := r.rfs.rename(stageRelPath(sf.rel), finalRel); err != nil {
 		return err
 	}
 	if r.opt.PreserveTimes && !sf.mtime.IsZero() {
-		if err := os.Chtimes(sf.final, sf.mtime, sf.mtime); err != nil {
+		if err := r.rfs.chtimes(finalRel, sf.mtime); err != nil {
 			r.opt.warnf("cannot set times on %s: %v", sf.rel, err)
 		}
 	}
-	syncDir(filepath.Dir(sf.final))
+	r.rfs.syncDir(finalDir)
 	return nil
 }
 
@@ -502,12 +514,15 @@ func (r *Receiver) Finish() (*Summary, error) {
 		for _, rel := range r.plan.Deletes {
 			p := r.finalPath(rel)
 			r.readers.forget(p)
-			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-				r.opt.warnf("cannot delete %s: %v", rel, err)
+			if err := r.rfs.remove(filepath.ToSlash(rel)); err != nil {
+				if !os.IsNotExist(err) {
+					r.opt.warnf("cannot delete %s: %v", rel, err)
+				}
 				continue
 			}
 			sum.FilesDeleted++
-			pruneEmptyDirs(filepath.Dir(p), r.root)
+			delDir, _ := splitParent(filepath.ToSlash(rel))
+			r.rfs.pruneEmptyDirs(delDir)
 		}
 	}
 
@@ -519,6 +534,10 @@ func (r *Receiver) Finish() (*Summary, error) {
 		}
 	}
 	r.cleanStage()
+	if r.rfs != nil {
+		_ = r.rfs.close()
+		r.rfs = nil
+	}
 	return sum, nil
 }
 
@@ -529,6 +548,10 @@ func (r *Receiver) Abort() {
 		r.active = nil
 	}
 	r.readers.closeAll()
+	if r.rfs != nil {
+		_ = r.rfs.close()
+		r.rfs = nil
+	}
 }
 
 // cleanStage removes empty directories left under the staging root after successful
@@ -566,28 +589,6 @@ func underRoot(dir, root string) bool {
 	}
 	sep := string(os.PathSeparator)
 	return strings.HasPrefix(dir, root+sep)
-}
-
-func pruneEmptyDirs(dir, stop string) {
-	for underRoot(dir, stop) && dir != stop {
-		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) > 0 {
-			return
-		}
-		if err := os.Remove(dir); err != nil {
-			return
-		}
-		dir = filepath.Dir(dir)
-	}
-}
-
-func syncDir(dir string) {
-	d, err := os.Open(dir)
-	if err != nil {
-		return
-	}
-	defer d.Close()
-	_ = d.Sync()
 }
 
 // SortedResults returns the per-file results ordered by path.
