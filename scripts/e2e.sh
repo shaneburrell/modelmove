@@ -38,6 +38,8 @@ PY
 FAKE_SSH="$WORK/fakessh"
 cat > "$FAKE_SSH" <<'EOF'
 #!/bin/sh
+while [ "$1" != "" ] && [ "$1" != "--" ]; do shift; done
+[ "$1" = "--" ] && shift
 shift
 exec /bin/sh -c "$*"
 EOF
