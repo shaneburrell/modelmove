@@ -383,10 +383,8 @@ func TestSSHInsertsEndOfOptionsMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := Dial(context.Background(), e, cfg)
-	if err != nil {
-		// helper may not start; we only need args written before remote failure
-	}
+	// Helper may not start; we only need args written before remote failure.
+	sess, _ := Dial(context.Background(), e, cfg)
 	if sess != nil {
 		_ = sess.Close()
 	}

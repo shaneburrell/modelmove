@@ -239,7 +239,7 @@ func (r *Receiver) BeginFile(rel string) error {
 	}
 
 	stage := stageRelPath(rel)
-	stageDir, _ := splitParent(stage)
+	stageDir := splitParent(stage)
 	if err := r.rfs.mkdirAll(stageDir, 0o755); err != nil {
 		return err
 	}
@@ -454,7 +454,7 @@ func verifyStage(a *activeFile) error {
 // commit moves a verified staging file over its destination.
 func (r *Receiver) commit(sf stagedFile) error {
 	finalRel := filepath.ToSlash(sf.rel)
-	finalDir, _ := splitParent(finalRel)
+	finalDir := splitParent(finalRel)
 	if err := r.rfs.mkdirAll(finalDir, 0o755); err != nil {
 		return err
 	}
@@ -521,7 +521,7 @@ func (r *Receiver) Finish() (*Summary, error) {
 				continue
 			}
 			sum.FilesDeleted++
-			delDir, _ := splitParent(filepath.ToSlash(rel))
+			delDir := splitParent(filepath.ToSlash(rel))
 			r.rfs.pruneEmptyDirs(delDir)
 		}
 	}

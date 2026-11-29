@@ -45,20 +45,20 @@ func stageRelPath(manifestRel string) string {
 	return path.Join(manifest.StateDir, "stage", filepath.ToSlash(filepath.FromSlash(manifestRel))+".part")
 }
 
-func splitParent(rel string) (dir, base string) {
+func splitParent(rel string) string {
 	rel = path.Clean(filepathToSlash(rel))
 	if rel == "." {
-		return ".", ""
+		return "."
 	}
-	dir, base = path.Split(rel)
+	dir, _ := path.Split(rel)
 	if dir == "" {
-		return ".", base
+		return "."
 	}
 	dir = strings.TrimSuffix(dir, "/")
 	if dir == "" {
 		dir = "."
 	}
-	return dir, base
+	return dir
 }
 
 func (rfs *rootFS) mkdirAll(rel string, perm os.FileMode) error {
