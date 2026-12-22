@@ -67,7 +67,7 @@ Download from [Releases](https://github.com/shaneburrell/modelmove/releases) for
 
 ### From source
 
-Requires [Go 1.26+](https://go.dev/dl/).
+Requires [Go 1.27+](https://go.dev/dl/).
 
 ```bash
 go install github.com/shaneburrell/modelmove/cmd/modelmove@latest
