@@ -196,6 +196,33 @@ func TestWalkSymlinks(t *testing.T) {
 	}
 }
 
+func TestWalkFollowsSymlinksWhenRootPathIsResolved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need elevation on Windows")
+	}
+	real := t.TempDir()
+	target := write(t, real, "real.safetensors", randomBytes(1024, 3))
+	if err := os.Symlink(target, filepath.Join(real, "linked.safetensors")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := Walk(Options{Root: alias, FollowSymlinks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range entries {
+		got[e.Path] = true
+	}
+	if !got["real.safetensors"] || !got["linked.safetensors"] {
+		t.Fatalf("Walk(%q) = %+v, want the real file and the followed symlink", alias, entries)
+	}
+}
+
 func TestWalkErrors(t *testing.T) {
 	if _, err := Walk(Options{Root: filepath.Join(t.TempDir(), "absent")}); err == nil {
 		t.Error("Walk succeeded on a missing directory")

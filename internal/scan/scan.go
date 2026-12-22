@@ -94,6 +94,14 @@ func Walk(opt Options) ([]Entry, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("scan: %s is not a directory", opt.Root)
 	}
+	// Resolve the root before walking. filepath.Abs does not follow
+	// symlinks, EvalSymlinks does, and WalkDir will not descend a
+	// symlink given as the starting path. Comparing those two forms
+	// made every followed file look as if it sat outside the root.
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 
 	var entries []Entry
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
